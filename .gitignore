@@ -1,0 +1,41 @@
+# Python virtual environments
+.venv/
+venv/
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+
+# Node.js dependencies and build output
+node_modules/
+dist/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# IDE temporary files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Log files
+*.log
+logs/
+
+# Editor recovery and temporary files
+*.swp
+*.swo
+*~
+
+# Local database and uploaded complaint images
+backend/roadsense.db
+backend/uploads/*
+!backend/uploads/.gitkeep
