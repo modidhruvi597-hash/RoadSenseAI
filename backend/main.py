@@ -1,17 +1,21 @@
-﻿from fastapi import FastAPI, HTTPException, UploadFile, File
+from io import BytesIO
+import warnings
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pathlib import Path
 from datetime import datetime, timezone
 import sqlite3
 import uuid
 import os
+from PIL import Image, UnidentifiedImageError
 
 BASE = Path(__file__).parent
 UPLOADS = BASE / "uploads"
 UPLOADS.mkdir(exist_ok=True)
 DB = BASE / "roadsense.db"
+MAX_IMAGE_PIXELS = 25_000_000
 
 app = FastAPI(
     title="RoadSense AI API",
@@ -63,6 +67,13 @@ class ComplaintCreate(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
 
+    @field_validator("name", "location", "description")
+    @classmethod
+    def reject_whitespace_only(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Field must not be blank.")
+        return value
+
 def calculate_severity(damage_type, description):
     weights = {
         "Pothole": 80,
@@ -76,6 +87,47 @@ def calculate_severity(damage_type, description):
         score = min(100, score + 10)
     severity = "High" if score >= 75 else "Medium" if score >= 50 else "Low"
     return severity, score
+
+def validate_image_content(content: bytes, content_type: str) -> None:
+    formats = {
+        "image/jpeg": "JPEG",
+        "image/png": "PNG",
+        "image/webp": "WEBP"
+    }
+
+    if content_type == "image/png" and not content.endswith(
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    ):
+        raise HTTPException(400, "Invalid image file")
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(content)) as image:
+                if image.format != formats[content_type]:
+                    raise HTTPException(400, "Invalid image file")
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise HTTPException(400, "Image exceeds maximum pixel count")
+                image.verify()
+
+            with Image.open(BytesIO(content)) as image:
+                if image.format != formats[content_type]:
+                    raise HTTPException(400, "Invalid image file")
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise HTTPException(400, "Image exceeds maximum pixel count")
+                image.load()
+    except HTTPException:
+        raise
+    except (
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+        UnidentifiedImageError,
+        OSError,
+        SyntaxError,
+        ValueError,
+        EOFError
+    ):
+        raise HTTPException(400, "Invalid image file") from None
 
 @app.get("/")
 def home():
@@ -171,6 +223,8 @@ async def upload_image(complaint_id: str, file: UploadFile = File(...)):
     }
     if not signatures[file.content_type]:
         raise HTTPException(400, "Invalid image file")
+
+    validate_image_content(content, file.content_type)
 
     filename = uuid.uuid4().hex + extensions[file.content_type]
     (UPLOADS / filename).write_bytes(content)

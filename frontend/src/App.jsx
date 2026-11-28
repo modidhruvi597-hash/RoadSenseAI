@@ -2,6 +2,63 @@
 import "./App.css";
 
 const API = "http://127.0.0.1:8000";
+const MAX_IMAGE_PIXELS = 25_000_000;
+
+async function validateImageContent(file) {
+  let header;
+  try {
+    header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  } catch {
+    return "The selected image could not be read. Please choose another file.";
+  }
+
+  const signatures = {
+    "image/jpeg":
+      header.length >= 3 &&
+      header[0] === 0xff &&
+      header[1] === 0xd8 &&
+      header[2] === 0xff,
+    "image/png":
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a,
+    "image/webp":
+      header.length >= 12 &&
+      header[0] === 0x52 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x46 &&
+      header[8] === 0x57 &&
+      header[9] === 0x45 &&
+      header[10] === 0x42 &&
+      header[11] === 0x50
+  };
+
+  if (!signatures[file.type]) {
+    return "The image content does not match a valid JPG, PNG, or WEBP file.";
+  }
+
+  try {
+    const image = await createImageBitmap(file);
+    try {
+      if (image.width * image.height > MAX_IMAGE_PIXELS) {
+        return "The selected image exceeds the 25 million pixel limit. Please choose a smaller image.";
+      }
+    } finally {
+      image.close();
+    }
+  } catch {
+    return "The selected image is damaged or cannot be decoded. Please choose another file.";
+  }
+
+  return "";
+}
 
 async function fetchDashboardAndComplaints() {
   const [s, c] = await Promise.all([
@@ -180,6 +237,33 @@ function App() {
     setMessage("");
 
     try {
+      let validationError =
+        !form.name.trim()
+          ? "Please enter your name."
+          : form.name.length > 100
+          ? "Name must be 100 characters or fewer."
+          : !form.location.trim()
+          ? "Please enter a road location."
+          : form.location.length > 250
+          ? "Location must be 250 characters or fewer."
+          : !form.description.trim()
+          ? "Please describe the road damage."
+          : form.description.length > 1000
+          ? "Description must be 1000 characters or fewer."
+          : file && !["image/jpeg", "image/png", "image/webp"].includes(file.type)
+          ? "Please choose a JPG, PNG, or WEBP image."
+          : file && file.size > 5 * 1024 * 1024
+          ? "The image must be 5 MB or smaller."
+          : "";
+
+      if (!validationError && file) {
+        validationError = await validateImageContent(file);
+      }
+      if (validationError) {
+        setMessage(validationError);
+        return;
+      }
+
       const response = await fetch(`${API}/complaints`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -202,7 +286,11 @@ function App() {
         }
       }
 
-      setMessage(`Complaint registered successfully! ID: ${result.complaint_id}`);
+      setMessage(
+        file
+          ? `Complaint and image uploaded successfully! ID: ${result.complaint_id}`
+          : `Complaint registered successfully! ID: ${result.complaint_id}`
+      );
       setForm({ name: "", location: "", description: "", damage_type: "Pothole" });
       setFile(null);
       e.target.reset();
@@ -331,12 +419,12 @@ function App() {
           <div className="panel report-panel" id="report">
             <div className="panel-heading"><div><span className="eyebrow">CITIZEN PORTAL</span><h3>Report Road Damage</h3></div><span className="step">NEW REPORT</span></div>
             <form onSubmit={submit}>
-              <label>Full Name<input required minLength="2" placeholder="Enter your name" value={form.name} onChange={e => setForm({...form, name:e.target.value})}/></label>
-              <label>Road Location<input required minLength="3" placeholder="Street, area or landmark" value={form.location} onChange={e => setForm({...form, location:e.target.value})}/></label>
+              <label>Full Name<input required minLength="2" maxLength="100" placeholder="Enter your name" value={form.name} onChange={e => setForm({...form, name:e.target.value})}/></label>
+              <label>Road Location<input required minLength="3" maxLength="250" placeholder="Street, area or landmark" value={form.location} onChange={e => setForm({...form, location:e.target.value})}/></label>
               <label>Damage Type<select value={form.damage_type} onChange={e => setForm({...form, damage_type:e.target.value})}>
                 <option>Pothole</option><option>Crack</option><option>Road Breakage</option><option>Water Logging</option><option>Other</option>
               </select></label>
-              <label>Description<textarea required minLength="5" placeholder="Describe the road condition..." value={form.description} onChange={e => setForm({...form, description:e.target.value})}/></label>
+              <label>Description<textarea required minLength="5" maxLength="1000" placeholder="Describe the road condition..." value={form.description} onChange={e => setForm({...form, description:e.target.value})}/></label>
               <label className="upload-label">Upload Road Image <span className="optional">OPTIONAL · MAX 5 MB</span>
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setFile(e.target.files[0] || null)}/>
               </label>
