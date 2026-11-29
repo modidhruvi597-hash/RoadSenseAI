@@ -263,7 +263,7 @@ The database may contain personal or project-demonstration information. It is in
 - No trained AI model or computer-vision-based road damage detection is implemented.
 - Uploaded images are not automatically analyzed.
 - Severity depends on the selected damage type and keywords in the description.
-- The frontend API URL is currently hardcoded to `http://127.0.0.1:8000`.
+- The frontend API URL defaults to `http://127.0.0.1:8000` for local development and can be set for deployment.
 - Latitude and longitude are supported by the backend schema but are not captured or displayed by the frontend.
 - There is no authentication or role-based login.
 - Status update and complaint APIs are not protected.
@@ -273,7 +273,7 @@ The database may contain personal or project-demonstration information. It is in
 - No automated backend or frontend test suite is included.
 - SQLite is suitable for local demonstration but may require migration for multi-user production deployment.
 - No production hosting or cloud deployment is configured.
-- CORS currently allows all origins for this local prototype.
+- CORS allows local development origins by default and can be restricted to configured frontend origins.
 - Existing personal or demo complaint data and uploaded images should not be published publicly without review and anonymization.
 
 ## 14. Future Scope
@@ -301,3 +301,30 @@ Team member names have not been recorded in this repository. Add approved contri
 ## 16. License
 
 No license has been selected yet. The code is currently not accompanied by a publication license. A license should be added explicitly before anyone relies on this repository for reuse or redistribution.
+
+## 17. Deployment (Render + Vercel)
+
+### Render backend
+
+Create a Python Web Service from the repository root with:
+
+- Build command: `pip install -r backend/requirements.txt`
+- Start command: `python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+- Persistent disk mount path: `/var/data`
+- Environment variables:
+  - `ROADSENSE_DATA_DIR=/var/data`
+  - `FRONTEND_ORIGINS=https://<your-vercel-project>.vercel.app`
+
+Use a single service instance with SQLite. Add any Vercel preview/custom-domain origins that need browser access to `FRONTEND_ORIGINS`, separated by commas.
+
+### Vercel frontend
+
+Import the same repository and configure:
+
+- Root directory: `frontend`
+- Framework preset: Vite
+- Build command: `npm run build`
+- Output directory: `dist`
+- Environment variable: `VITE_API_URL=https://<your-render-service>.onrender.com`
+
+Redeploy the frontend after setting `VITE_API_URL`. For local development, it falls back to `http://127.0.0.1:8000`.

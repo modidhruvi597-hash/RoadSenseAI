@@ -12,9 +12,11 @@ import os
 from PIL import Image, UnidentifiedImageError
 
 BASE = Path(__file__).parent
-UPLOADS = BASE / "uploads"
-UPLOADS.mkdir(exist_ok=True)
-DB = BASE / "roadsense.db"
+DATA_DIR = Path(os.environ.get("ROADSENSE_DATA_DIR") or BASE).expanduser()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+UPLOADS = DATA_DIR / "uploads"
+UPLOADS.mkdir(parents=True, exist_ok=True)
+DB = DATA_DIR / "roadsense.db"
 MAX_IMAGE_PIXELS = 25_000_000
 
 app = FastAPI(
@@ -25,7 +27,14 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.environ.get(
+            "FRONTEND_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",")
+        if origin.strip()
+    ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"]
