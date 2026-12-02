@@ -1,8 +1,25 @@
 ﻿import { useEffect, useRef, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL?.trim() || "";
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || "";
+const SUPABASE_AUTH_ENABLED = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+const SUPABASE_AUTH_CONFIG_INVALID =
+  Boolean(SUPABASE_URL) !== Boolean(SUPABASE_ANON_KEY);
+const SUPABASE_AUTH_REQUIRED =
+  SUPABASE_AUTH_ENABLED || SUPABASE_AUTH_CONFIG_INVALID;
+const supabase = SUPABASE_AUTH_ENABLED
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 const MAX_IMAGE_PIXELS = 25_000_000;
+
+function authHeaders(session) {
+  return session?.access_token
+    ? { Authorization: `Bearer ${session.access_token}` }
+    : {};
+}
 
 async function validateImageContent(file) {
   let header;
@@ -60,13 +77,97 @@ async function validateImageContent(file) {
   return "";
 }
 
-async function fetchDashboardAndComplaints() {
+async function fetchDashboardAndComplaints(session) {
+  const headers = authHeaders(session);
   const [s, c] = await Promise.all([
-    fetch(`${API}/dashboard`),
-    fetch(`${API}/complaints`)
+    fetch(`${API}/dashboard`, { headers }),
+    fetch(`${API}/complaints`, { headers })
   ]);
   if (!s.ok || !c.ok) throw new Error("API request failed");
   return Promise.all([s.json(), c.json()]);
+}
+
+function ComplaintImage({ path, session, alt, style, onClick }) {
+  const src = `${API}${path}`;
+  if (!SUPABASE_AUTH_REQUIRED) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noreferrer"
+        className="complaint-image-link"
+        onClick={onClick}
+      >
+        <img src={src} alt={alt} style={style} />
+      </a>
+    );
+  }
+  return (
+    <AuthenticatedComplaintImage
+      path={path}
+      session={session}
+      alt={alt}
+      style={style}
+      onClick={onClick}
+    />
+  );
+}
+
+function AuthenticatedComplaintImage({ path, session, alt, style, onClick }) {
+  const accessToken = session?.access_token || "";
+  const requestKey = `${path}:${accessToken}`;
+  const [result, setResult] = useState({ key: "", src: "", failed: false });
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    const controller = new AbortController();
+
+    async function loadImage() {
+      try {
+        const response = await fetch(`${API}${path}`, {
+          headers: accessToken
+            ? { Authorization: `Bearer ${accessToken}` }
+            : {},
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error("Image request failed");
+        const nextObjectUrl = URL.createObjectURL(await response.blob());
+        if (active) {
+          objectUrl = nextObjectUrl;
+          setResult({ key: requestKey, src: objectUrl, failed: false });
+        } else {
+          URL.revokeObjectURL(nextObjectUrl);
+        }
+      } catch {
+        if (active) setResult({ key: requestKey, src: "", failed: true });
+      }
+    }
+
+    loadImage();
+    return () => {
+      active = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, accessToken, requestKey]);
+
+  if (result.key !== requestKey) {
+    return <span className="image-loading">Loading image...</span>;
+  }
+  if (result.failed) return <span className="image-error">Image unavailable</span>;
+
+  return (
+    <a
+      href={result.src}
+      target="_blank"
+      rel="noreferrer"
+      className="complaint-image-link"
+      onClick={onClick}
+    >
+      <img src={result.src} alt={alt} style={style} />
+    </a>
+  );
 }
 
 function DistributionChart({ eyebrow, title, total, items }) {
@@ -129,29 +230,104 @@ function App() {
   const [detailError, setDetailError] = useState("");
   const detailRequestId = useRef(0);
   const [connectionStatus, setConnectionStatus] = useState("checking");
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(!SUPABASE_AUTH_ENABLED);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const canManageComplaints =
+    !SUPABASE_AUTH_REQUIRED ||
+    Boolean(session?.user?.app_metadata?.role === "maintainer");
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) setAuthMessage("Could not restore the sign-in session.");
+      setSession(data.session);
+      setAuthReady(true);
+    }).catch(() => {
+      if (!active) return;
+      setAuthMessage("Could not restore the sign-in session.");
+      setAuthReady(true);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        setSession(nextSession);
+        setAuthReady(true);
+        if (nextSession?.user?.app_metadata?.role !== "maintainer") {
+          setStats({});
+          setComplaints([]);
+          setSelectedComplaint(null);
+        }
+      }
+    );
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  async function signIn(e) {
+    e.preventDefault();
+    if (!supabase) return;
+    setAuthLoading(true);
+    setAuthMessage("");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: authEmail,
+        password: authPassword
+      });
+      if (error) {
+        setAuthMessage("Sign-in failed. Check the credentials and maintainer role.");
+      } else {
+        setAuthPassword("");
+      }
+    } catch {
+      setAuthMessage("Sign-in failed. Check the credentials and network connection.");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) setAuthMessage("Sign-out failed. Please try again.");
+      else setAuthMessage("");
+    } catch {
+      setAuthMessage("Sign-out failed. Please try again.");
+    }
+  }
 
   async function refresh() {
+    if (!canManageComplaints) return;
     try {
-      const [statsData, complaintsData] = await fetchDashboardAndComplaints();
+      const [statsData, complaintsData] = await fetchDashboardAndComplaints(session);
       setStats(statsData);
       setComplaints(complaintsData);
     } catch {
-      setMessage("Cannot connect to backend. Check that FastAPI is running.");
+      setMessage("Cannot load complaint data. Check backend access and connectivity.");
     }
   }
 
   useEffect(() => {
+    if (!authReady || !canManageComplaints) return;
     let active = true;
     async function load() {
       try {
-        const [statsData, complaintsData] = await fetchDashboardAndComplaints();
+        const [statsData, complaintsData] =
+          await fetchDashboardAndComplaints(session);
         if (active) {
           setStats(statsData);
           setComplaints(complaintsData);
         }
       } catch {
         if (active) {
-          setMessage("Cannot connect to backend. Check that FastAPI is running.");
+          setMessage("Cannot load complaint data. Check backend access and connectivity.");
         }
       }
     }
@@ -161,7 +337,7 @@ function App() {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [authReady, canManageComplaints, session]);
 
   useEffect(() => {
     if (!selectedComplaint) return;
@@ -208,7 +384,10 @@ function App() {
     setDetailError("");
 
     try {
-      const response = await fetch(`${API}/complaints/${encodeURIComponent(complaint.id)}`);
+      const response = await fetch(
+        `${API}/complaints/${encodeURIComponent(complaint.id)}`,
+        { headers: authHeaders(session) }
+      );
       if (!response.ok) throw new Error("Failed to load latest complaint details");
       const fresh = await response.json();
       if (detailRequestId.current === requestId) {
@@ -233,6 +412,10 @@ function App() {
 
   async function submit(e) {
     e.preventDefault();
+    if (file && !canManageComplaints) {
+      setMessage("Sign in as a maintainer before attaching an image.");
+      return;
+    }
     setLoading(true);
     setMessage("");
 
@@ -278,7 +461,11 @@ function App() {
         data.append("file", file);
         const upload = await fetch(
           `${API}/complaints/${result.complaint_id}/image`,
-          { method: "POST", body: data }
+          {
+            method: "POST",
+            headers: authHeaders(session),
+            body: data
+          }
         );
         if (!upload.ok) {
           const err = await upload.json();
@@ -306,7 +493,7 @@ function App() {
     try {
       const response = await fetch(
         `${API}/complaints/${id}/status?status=${encodeURIComponent(status)}`,
-        { method: "PATCH" }
+        { method: "PATCH", headers: authHeaders(session) }
       );
       if (!response.ok) throw new Error("Status update failed");
       setMessage(`Complaint ${id} updated to ${status}`);
@@ -361,9 +548,9 @@ function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-icon">R</span><div>RoadSense <small>AI ROAD INTELLIGENCE</small></div></div>
         <div className="nav-label">WORKSPACE</div>
-        <a className="nav active" href="#dashboard">▦ &nbsp; Dashboard</a>
+        {canManageComplaints && <a className="nav active" href="#dashboard">▦ &nbsp; Dashboard</a>}
         <a className="nav" href="#report">＋ &nbsp; Report Damage</a>
-        <a className="nav" href="#complaints">▤ &nbsp; Complaints</a>
+        {canManageComplaints && <a className="nav" href="#complaints">▤ &nbsp; Complaints</a>}
         <div className="sidebar-bottom">
           <span className={`live-dot ${connectionStatus}`}></span>
           {connectionStatus === "connected"
@@ -378,7 +565,9 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div><span className="eyebrow">ROAD INTELLIGENCE / OVERVIEW</span><h1>Dashboard</h1></div>
-          <button className="refresh" onClick={refresh}>↻ &nbsp; Refresh data</button>
+          {canManageComplaints && (
+            <button className="refresh" onClick={refresh}>↻ &nbsp; Refresh data</button>
+          )}
         </header>
 
         <section className="welcome">
@@ -389,31 +578,91 @@ function App() {
           <div className="welcome-mark">RS<span>AI</span></div>
         </section>
 
+        {SUPABASE_AUTH_REQUIRED && (
+          <section className="panel auth-panel" aria-label="Maintainer access">
+            <div>
+              <span className="eyebrow">MAINTAINER ACCESS</span>
+              <h3>Complaint management</h3>
+            </div>
+            {SUPABASE_AUTH_CONFIG_INVALID && (
+              <p className="auth-feedback" role="alert">
+                Configure both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.
+              </p>
+            )}
+            {SUPABASE_AUTH_ENABLED && !authReady && (
+              <p className="auth-feedback">Restoring sign-in session...</p>
+            )}
+            {SUPABASE_AUTH_ENABLED && authReady && !session && (
+              <form className="auth-form" onSubmit={signIn}>
+                <label>
+                  Email
+                  <input
+                    type="email"
+                    autoComplete="username"
+                    required
+                    value={authEmail}
+                    onChange={e => setAuthEmail(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={authPassword}
+                    onChange={e => setAuthPassword(e.target.value)}
+                  />
+                </label>
+                <button className="primary" disabled={authLoading}>
+                  {authLoading ? "Signing in..." : "Sign in"}
+                </button>
+              </form>
+            )}
+            {session && (
+              <div className="auth-session">
+                <span>
+                  {session.user?.email || "Signed-in user"}
+                  {canManageComplaints
+                    ? " · Maintainer"
+                    : " · Maintainer role required"}
+                </span>
+                <button className="refresh" onClick={signOut}>Sign out</button>
+              </div>
+            )}
+            {authMessage && <p className="auth-feedback" role="alert">{authMessage}</p>}
+          </section>
+        )}
+
         {message && <div className="notice">{message}<button onClick={() => setMessage("")}>×</button></div>}
 
-        <section id="dashboard" className="stats">
-          {cards.map(([label, value, icon, color]) => (
-            <div className="stat" key={label}>
-              <div className={`stat-icon ${color}`}>{icon}</div>
-              <span>{label}</span><strong>{value}</strong>
-            </div>
-          ))}
-        </section>
+        {canManageComplaints && (
+          <section id="dashboard" className="stats">
+            {cards.map(([label, value, icon, color]) => (
+              <div className="stat" key={label}>
+                <div className={`stat-icon ${color}`}>{icon}</div>
+                <span>{label}</span><strong>{value}</strong>
+              </div>
+            ))}
+          </section>
+        )}
 
-        <section className="analytics-grid" aria-label="Dashboard analytics">
-          <DistributionChart
-            eyebrow="WORKFLOW ANALYTICS"
-            title="Complaint Status Distribution"
-            total={totalComplaints}
-            items={statusDistribution}
-          />
-          <DistributionChart
-            eyebrow="RISK BREAKDOWN"
-            title="Severity Distribution"
-            total={totalComplaints}
-            items={severityDistribution}
-          />
-        </section>
+        {canManageComplaints && (
+          <section className="analytics-grid" aria-label="Dashboard analytics">
+            <DistributionChart
+              eyebrow="WORKFLOW ANALYTICS"
+              title="Complaint Status Distribution"
+              total={totalComplaints}
+              items={statusDistribution}
+            />
+            <DistributionChart
+              eyebrow="RISK BREAKDOWN"
+              title="Severity Distribution"
+              total={totalComplaints}
+              items={severityDistribution}
+            />
+          </section>
+        )}
 
         <section className="content-grid">
           <div className="panel report-panel" id="report">
@@ -425,9 +674,15 @@ function App() {
                 <option>Pothole</option><option>Crack</option><option>Road Breakage</option><option>Water Logging</option><option>Other</option>
               </select></label>
               <label>Description<textarea required minLength="5" maxLength="1000" placeholder="Describe the road condition..." value={form.description} onChange={e => setForm({...form, description:e.target.value})}/></label>
-              <label className="upload-label">Upload Road Image <span className="optional">OPTIONAL · MAX 5 MB</span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setFile(e.target.files[0] || null)}/>
-              </label>
+              {!SUPABASE_AUTH_REQUIRED || canManageComplaints ? (
+                <label className="upload-label">Upload Road Image <span className="optional">OPTIONAL · MAX 5 MB</span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setFile(e.target.files[0] || null)}/>
+                </label>
+              ) : (
+                <p className="auth-feedback upload-label">
+                  Sign in as a maintainer to attach an image.
+                </p>
+              )}
               <button className="primary" disabled={loading}>{loading ? "Submitting..." : "Submit Complaint →"}</button>
             </form>
           </div>
@@ -461,6 +716,7 @@ function App() {
           </div>
         </section>
 
+        {canManageComplaints && (
         <section className="panel table-panel" id="complaints">
           <div className="panel-heading">
             <div><span className="eyebrow">RECORD MANAGEMENT</span><h3>Recent Complaints</h3></div>
@@ -549,18 +805,13 @@ function App() {
 <td>{c.location}<small>{c.name}</small></td>
 <td>
   {c.image ? (
-    <a
-      href={`${API}${c.image}`}
-      target="_blank"
-      rel="noreferrer"
-      onClick={e => e.stopPropagation()}
-    >
-      <img
-        src={`${API}${c.image}`}
+      <ComplaintImage
+        path={c.image}
+        session={session}
         alt={`Road damage ${c.id}`}
         style={{ width: "75px", height: "55px", objectFit: "cover", borderRadius: "7px" }}
+        onClick={e => e.stopPropagation()}
       />
-    </a>
   ) : (
     <span style={{ color: "#94a3b8", fontSize: "12px" }}>No image</span>
   )}
@@ -589,6 +840,7 @@ function App() {
             )}</tbody>
           </table></div>
         </section>
+        )}
         {selectedComplaint && (
           <div
             className="modal-backdrop"
@@ -663,20 +915,13 @@ function App() {
                 <div className="modal-image-section">
                   <div className="modal-image-header">
                     <span>Uploaded Road Damage Image</span>
-                    {selectedComplaint.image && (
-                      <a
-                        href={`${API}${selectedComplaint.image}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open full size ↗
-                      </a>
-                    )}
+                    {selectedComplaint.image && <span>Open image for full size ↗</span>}
                   </div>
                   {selectedComplaint.image ? (
                     <div className="modal-image-frame">
-                      <img
-                        src={`${API}${selectedComplaint.image}`}
+                      <ComplaintImage
+                        path={selectedComplaint.image}
+                        session={session}
                         alt={`Road damage ${selectedComplaint.id}`}
                       />
                     </div>

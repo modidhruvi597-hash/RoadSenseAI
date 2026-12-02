@@ -75,3 +75,15 @@
 .chart-empty{margin:14px 0 0;font-size:11px;color:#8491a2;background:#f8fafc;border:1px dashed #dfe6ee;border-radius:7px;padding:8px 10px;text-align:center}
 
 @media(max-width:900px){.analytics-grid{grid-template-columns:1fr}}
+
+.auth-panel{margin-top:16px;display:grid;grid-template-columns:1fr;gap:12px}
+.auth-panel h3{margin-top:5px}
+.auth-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:12px}
+.auth-form label{display:flex;flex-direction:column;gap:6px;color:#526177;font-size:11px;font-weight:700}
+.auth-form input{border:1px solid #dfe6ee;border-radius:7px;padding:10px 11px;background:#fbfcfe;color:#28374b;font-size:12px}
+.auth-form .primary{grid-column:auto;min-width:110px}
+.auth-session{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#526177;font-size:12px}
+.auth-feedback{margin:0;color:#a97726;font-size:12px}
+.image-error,.image-loading{color:#8491a2;font-size:11px}
+.complaint-image-link{display:inline-block}
+@media(max-width:700px){.auth-form{grid-template-columns:1fr}.auth-form .primary{grid-column:1/-1}.auth-session{align-items:flex-start;flex-direction:column}}
