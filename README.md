@@ -394,3 +394,8 @@ Import the same repository and configure:
 - Environment variables: `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`
 
 Redeploy the frontend after setting `VITE_API_URL`. For local development, it falls back to `http://127.0.0.1:8000`.
+
+
+
+Live Deployed website :
+Road Sense AI - https://roadsenseai-frontend.vercel.app?utm_source=chatgpt.com
