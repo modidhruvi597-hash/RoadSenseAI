@@ -118,7 +118,7 @@ frontend_origins = [
     origin.strip()
     for origin in os.environ.get(
         "FRONTEND_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173"
+        "https://roadsenseai-frontend.vercel.app,http://localhost:5173,http://127.0.0.1:5173"
     ).split(",")
     if origin.strip()
 ]
