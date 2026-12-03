@@ -122,7 +122,7 @@ frontend_origins = [
     ).split(",")
     if origin.strip()
 ]
-logging.getLogger(__name__).info("CORS allowed origins: %s", frontend_origins)
+logging.getLogger(__name__).warning("CORS allowed origins: %s", frontend_origins)
 
 app.add_middleware(
     CORSMiddleware,
