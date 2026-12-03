@@ -118,10 +118,19 @@ frontend_origins = [
     origin.strip()
     for origin in os.environ.get(
         "FRONTEND_ORIGINS",
-        "https://roadsenseai-frontend.vercel.app,http://localhost:5173,http://127.0.0.1:5173"
+        ""
     ).split(",")
     if origin.strip()
 ]
+
+for origin in [
+    "https://roadsenseai-frontend.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+]:
+    if origin not in frontend_origins:
+        frontend_origins.append(origin)
+
 logging.getLogger(__name__).warning("CORS allowed origins: %s", frontend_origins)
 
 app.add_middleware(
